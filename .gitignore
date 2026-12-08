@@ -1,0 +1,24 @@
+# 本地配置（可能含 API Key）
+config.json
+.env
+.env.*
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# 运行时数据（会话历史 / 演示文稿快照）
+history/
+snapshots/
+
+# 构建产物（build.ps1 自动下载/编译生成）
+addin/bin/
+addin/sdk/
+
+# 测试产物
+tests/out/
+tests/*.log
