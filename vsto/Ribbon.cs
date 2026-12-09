@@ -1,9 +1,11 @@
 using System;
+using System.Runtime.InteropServices;
 using Office = Microsoft.Office.Core;
 
 namespace PptAgentVsto
 {
     /// <summary>功能区：只放一个开关按钮，面板才是主界面。</summary>
+    [ComVisible(true)]
     public class Ribbon : Office.IRibbonExtensibility
     {
         public string GetCustomUI(string ribbonID)
