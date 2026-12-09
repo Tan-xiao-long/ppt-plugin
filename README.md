@@ -172,6 +172,11 @@ tests/        冒烟测试与调试脚本
 - 原生图表的中文字体、图例位置目前没做定制。
 - 侧边栏现在是浏览器窗口，还不是 PowerPoint 内的 TaskPane。
 - **放映控制依赖交互式桌面**：自动化会话里 `SlideShowWindows.Count` 可能一直是 0，工具会返回 `windows=0` 的警告而不是假装成功。
+- 任务窗格标题被截成「PPT Ag...」，是 CTP 默认宽度所致。
+- **PptAgent 标签在功能区最右边**（「帮助」之后）。**PowerPoint 停在开始页时根本没有功能区**
+  （只有「最近/已固定」），要先打开一份文稿才看得到。
+- VSTO 模板默认 `[assembly: ComVisible(false)]`，自定义 Ribbon 类必须显式加 `[ComVisible(true)]`，
+  否则 Office 拿不到 ribbon 对象，`GetCustomUI` 不会被调用，标签页会**静默消失**。
 - 未做撤销栈：大范围改写前建议先 `snapshot`，或另存一份。
 
 ---
