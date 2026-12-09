@@ -79,6 +79,14 @@ EMU_PER_PT = 12700
 EMU_PER_INCH = 914400
 
 BUSY_ERRORS = {-2147418111, -2147417851}  # RPC_E_CALL_REJECTED, RPC_E_SERVERCALL_RETRYLATER
+# PowerPoint 被关掉/崩溃/重启后，旧代理会一直报这些错，必须重新 Dispatch
+DISCONNECTED_ERRORS = {
+    -2147023174,  # 0x800706BA RPC_S_SERVER_UNAVAILABLE
+    -2147023170,  # 0x800706BE RPC_S_CALL_FAILED
+    -2147417848,  # 0x80010108 RPC_E_DISCONNECTED
+    -2147417847,  # 0x80010109 RPC_E_SERVER_DIED_DNE
+    -2147023178,  # 0x800706B6
+}
 
 
 def _is_busy(exc: Exception) -> bool:
@@ -86,6 +94,12 @@ def _is_busy(exc: Exception) -> bool:
         code = exc.args[0]
         # 低 16 位为错误码，高位是 severity/facility
         return (code & 0xFFFFFFFF) in {e & 0xFFFFFFFF for e in BUSY_ERRORS}
+    return False
+
+
+def _is_disconnected(exc: Exception) -> bool:
+    if isinstance(exc, pywintypes.com_error):
+        return (exc.args[0] & 0xFFFFFFFF) in {e & 0xFFFFFFFF for e in DISCONNECTED_ERRORS}
     return False
 
 
@@ -102,26 +116,46 @@ class PowerPoint:
         self._thread.start()
         self.visible = visible
         self.app: Any = None
-        self.run(self._connect)
+        try:
+            self.run(self._connect)
+        except Exception:  # noqa: BLE001 - PowerPoint 没装/没起来时不要炸掉整个服务
+            self.app = None
 
     # ---------- 基础设施 ----------
     def _loop(self) -> None:
         pythoncom.CoInitialize()
         while True:
-            fn, args, kwargs, fut = self._q.get()
-            if fn is None:
+            item = self._q.get()
+            if item is None:
                 break
+            fn, args, kwargs, fut, allow_reconnect = item
             try:
                 if not fut.set_running_or_notify_cancel():
                     continue
-                fut.set_result(fn(*args, **kwargs))
+                fut.set_result(self._exec(fn, args, kwargs, allow_reconnect))
             except BaseException as exc:  # noqa: BLE001 - 需要把异常带回调用线程
                 fut.set_exception(exc)
 
-    def run(self, fn: Callable[..., Any], *args: Any, timeout: float = 120, **kwargs: Any) -> Any:
+    def _exec(self, fn: Callable[..., Any], args: tuple, kwargs: dict,
+              allow_reconnect: bool = True) -> Any:
+        """执行前确认连接；遇到「进程没了」类错误自动重连并重试一次。"""
+        if self.app is None:
+            if not allow_reconnect:
+                raise ComError("PowerPoint 未连接")
+            self._reconnect()
+        try:
+            return fn(*args, **kwargs)
+        except pywintypes.com_error as exc:
+            if not allow_reconnect or not _is_disconnected(exc):
+                raise
+            self._reconnect()
+            return fn(*args, **kwargs)
+
+    def run(self, fn: Callable[..., Any], *args: Any, timeout: float = 120,
+            reconnect: bool = True, **kwargs: Any) -> Any:
         """在 STA 线程执行 fn 并返回结果。"""
         fut: Future = Future()
-        self._q.put((fn, args, kwargs, fut))
+        self._q.put((fn, args, kwargs, fut, reconnect))
         try:
             return fut.result(timeout=timeout)
         except pywintypes.com_error as exc:
@@ -150,6 +184,35 @@ class PowerPoint:
         except pywintypes.com_error:
             pass
         self.app.DisplayAlerts = 1  # ppAlertsNone
+
+    def _reconnect(self) -> None:
+        """丢掉旧代理重新连；PowerPoint 没在运行时会顺带把它拉起来。"""
+        self.app = None
+        self._connect()
+
+    def ping(self) -> dict[str, Any]:
+        """健康检查：确认当前是否真的连着一个活着的 PowerPoint。"""
+        def _p() -> dict[str, Any]:
+            try:
+                version = str(self.app.Version)
+                name = ""
+                try:
+                    name = str(self.app.ActivePresentation.Name)
+                except pywintypes.com_error:
+                    name = ""
+                return {"connected": True, "version": version, "presentation": name}
+            except pywintypes.com_error as exc:
+                return {"connected": False, "error": _describe(exc)}
+        try:
+            return self.run(_p, timeout=30, reconnect=False)
+        except Exception as exc:  # noqa: BLE001
+            return {"connected": False, "error": _describe(exc)}
+
+    def reconnect(self) -> dict[str, Any]:
+        def _r() -> dict[str, Any]:
+            self._reconnect()
+            return {"connected": True, "version": str(self.app.Version)}
+        return self.run(_r, timeout=60)
 
     # ---------- 演示文稿 ----------
     def presentation(self, create_if_missing: bool = True) -> Any:

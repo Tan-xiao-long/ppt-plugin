@@ -10,6 +10,8 @@ import json
 import os
 import sys
 import tempfile
+import threading
+import time
 import uuid
 from typing import Any, AsyncIterator
 
@@ -29,6 +31,33 @@ UPLOAD_DIR = os.path.join(tempfile.gettempdir(), "ppt_agent_uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 app = FastAPI(title="PPT Agent", version="0.1.0")
+
+_last_hit = time.time()
+
+
+@app.middleware("http")
+async def _touch(request: Any, call_next: Any) -> Any:
+    global _last_hit
+    _last_hit = time.time()
+    return await call_next(request)
+
+
+@app.post("/api/shutdown")
+async def shutdown() -> dict[str, Any]:
+    """加载项关窗时调用：立即退出，不留后台进程。"""
+    loop = asyncio.get_event_loop()
+    loop.call_later(0.2, lambda: os._exit(0))
+    return {"ok": True}
+
+
+def _start_idle_watchdog(seconds: int) -> None:
+    def _loop() -> None:
+        while True:
+            time.sleep(15)
+            if time.time() - _last_hit > seconds and not _lock.locked():
+                os._exit(0)
+
+    threading.Thread(target=_loop, name="idle-watchdog", daemon=True).start()
 
 _ppt: PowerPoint | None = None
 _agent: Agent | None = None
@@ -94,6 +123,11 @@ async def set_config(body: SettingsIn) -> dict[str, Any]:
             data[key] = value
     with open(CONFIG_PATH, "w", encoding="utf-8") as fh:
         json.dump(data, fh, ensure_ascii=False, indent=2)
+    try:  # 留一份备份，防止误覆盖
+        import shutil
+        shutil.copy2(CONFIG_PATH, CONFIG_PATH + ".bak")
+    except Exception:  # noqa: BLE001
+        pass
     agent = get_agent()
     agent.cfg = Config(data)
     return agent.cfg.public()
@@ -104,6 +138,21 @@ async def state() -> dict[str, Any]:
     ppt = get_ppt()
     info = await asyncio.to_thread(run_tool, Ctx(ppt), "get_deck_info", {})
     return info
+
+
+@app.get("/api/health")
+async def health() -> dict[str, Any]:
+    ppt = get_ppt()
+    return await asyncio.to_thread(ppt.ping)
+
+
+@app.post("/api/reconnect")
+async def reconnect() -> dict[str, Any]:
+    ppt = get_ppt()
+    try:
+        return await asyncio.to_thread(ppt.reconnect)
+    except Exception as exc:  # noqa: BLE001
+        return {"connected": False, "error": str(exc)}
 
 
 @app.get("/api/styles")
@@ -235,11 +284,21 @@ async def chat(body: ChatIn) -> StreamingResponse:
 
 
 def main() -> None:
+    import argparse
+
     import uvicorn
 
-    port = int(os.environ.get("PPT_AGENT_PORT", "8765"))
-    print(f"PPT Agent 侧边栏: http://127.0.0.1:{port}")
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+    parser = argparse.ArgumentParser(description="PPT Agent 本地服务")
+    parser.add_argument("--port", type=int,
+                        default=int(os.environ.get("PPT_AGENT_PORT", "8765")))
+    parser.add_argument("--idle", type=int,
+                        default=int(os.environ.get("PPT_AGENT_IDLE", "1800")),
+                        help="空闲多少秒后自动退出，0 表示常驻")
+    args = parser.parse_args()
+    if args.idle > 0:
+        _start_idle_watchdog(args.idle)
+    print(f"PPT Agent: http://127.0.0.1:{args.port}（空闲 {args.idle}s 后退出）")
+    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
 
 
 if __name__ == "__main__":

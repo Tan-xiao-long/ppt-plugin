@@ -15,9 +15,18 @@ venv/
 history/
 snapshots/
 
-# 构建产物（build.ps1 自动下载/编译生成）
+# 构建产物（build.ps1 / build-vsto.ps1 生成）
 addin/bin/
 addin/sdk/
+vsto/bin/
+vsto/obj/
+
+# 日志
+*.log
+
+# 本机环境探测结果（绝对路径，换机器需重新生成）
+python_path.txt
+start_server.cmd
 
 # 测试产物
 tests/out/

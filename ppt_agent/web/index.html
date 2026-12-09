@@ -106,6 +106,7 @@
       <div style="font-size:11px;color:var(--muted)"><span class="dot" id="dot"></span><span id="model">连接中…</span></div>
     </div>
     <div class="meta" id="deck">—<div id="ctx"></div></div>
+    <button class="iconbtn" id="reconnect" title="PowerPoint 断连时点这里">重连</button>
     <button class="iconbtn" id="hist">历史</button>
     <button class="iconbtn" id="gear">设置</button>
   </div>
@@ -310,13 +311,27 @@ async function send(){
 
 async function refreshState(){
   try{
+    const h = await (await fetch('/api/health')).json();
+    $('dot').className = 'dot' + (h.connected ? '' : ' off');
+    $('dot').title = h.connected ? ('已连接 PowerPoint ' + (h.version || '')) : 'PowerPoint 未连接';
+    if(!h.connected) return;
     const r = await fetch('/api/state'); const s = await r.json();
     if(s && s.ok){
       $('deck').textContent = `${s.slide_count} 页 · ${s.aspect}`;
-      $('dot').className = 'dot';
     }
   }catch(e){ $('dot').className = 'dot off'; }
 }
+
+$('reconnect').onclick = async () => {
+  $('reconnect').textContent = '重连中…';
+  try{
+    const r = await fetch('/api/reconnect', {method:'POST'});
+    const j = await r.json();
+    addSys(j.connected ? `已重新连接 PowerPoint ${j.version || ''}` : ('重连失败：' + (j.error || '')), j.connected ? '' : 'err');
+  }catch(e){ addSys('重连失败：' + e.message, 'err'); }
+  $('reconnect').textContent = '重连';
+  refreshState();
+};
 
 async function loadConfig(){
   const r = await fetch('/api/config'); const c = await r.json();
@@ -325,6 +340,11 @@ async function loadConfig(){
   $('cfg-model').value = c.model || '';
   $('cfg-rounds').value = 12;
   $('cfg-vision').checked = !!c.vision;
+  const keyEl = $('cfg-key');
+  keyEl.value = '';
+  keyEl.placeholder = c.has_key
+    ? `已保存（尾号 ${c.key_hint || '****'}），留空则不修改`
+    : 'sk-...';
   $('dot').className = 'dot' + (c.has_key ? '' : ' off');
 }
 
@@ -450,7 +470,7 @@ async function refreshContext(){
 }
 
 loadConfig(); loadChips(); refreshState(); loadSessions(); refreshContext();
-setInterval(refreshState, 8000);
+setInterval(() => { if (!document.hidden) refreshState(); }, 30000);
 </script>
 </body>
 </html>

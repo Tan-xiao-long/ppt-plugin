@@ -68,6 +68,7 @@ class Config:
     def public(self) -> dict[str, Any]:
         return {"base_url": self.base_url, "model": self.model, "vision": self.vision,
                 "mock": self.mock, "has_key": bool(self.api_key),
+                "key_hint": self.api_key[-4:] if len(self.api_key) >= 8 else "",
                 "max_chars": self.max_chars, "keep_recent": self.keep_recent}
 
 

@@ -19,6 +19,10 @@ run.bat
 
 打开 <http://127.0.0.1:8765>，左边聊天、右边预览。
 
+- **在 PowerPoint 里**：点功能区「PPT Agent → 打开侧边栏」，加载项会**按需拉起本地服务**（约 0.8 秒），
+  关掉面板服务自动退出，不留后台进程；另有 30 分钟空闲兜底退出。
+- **在浏览器里**：`run.bat` 手动起服务，用法同上。
+
 - **不填 Key 也能跑**：会自动进入演示模式，跑一段脚本化的工具链，用来验证环境。
 - 先手动打开 PowerPoint 和任意演示文稿；没开的话它会自己新建一份。
 - 换模型只改 `config.json` 的 `base_url` / `model`，任何 OpenAI 兼容端点都行
@@ -172,8 +176,26 @@ tests/        冒烟测试与调试脚本
 
 ---
 
-## 7. 下一步
+## 7. 装进 PowerPoint（VSTO 版）
 
+正式版是 VSTO 加载项：**功能区「PPT Agent」标签 + 右侧任务窗格**（真正停靠，画布会缩窄）。
+
+```powershell
+cd vsto
+powershell -ExecutionPolicy Bypass -File .\build-vsto.ps1     # 需要 VS 的 Office 开发工作负载
+powershell -ExecutionPolicy Bypass -File .\install-vsto.ps1   # 只写 HKCU
+# 重启 PowerPoint，点功能区「打开/关闭侧边栏」
+```
+
+- 构建要求：VS 2022 + `Microsoft.VisualStudio.Workload.Office --includeRecommended`；
+  清单签名用自签名证书（`cert-thumb.txt` 里是它的指纹）。
+- 卸载：`vsto\uninstall-vsto.ps1`。
+- 早期那个"浮动窗口"版（`addin\`）仍在注册表里但 `LoadBehavior=0`，不会加载；
+  要彻底清掉运行 `addin\uninstall.ps1`。
+
+**默认行为**：点功能区按钮才开面板；`HKCU\Software\PPTAgent\AutoOpen=1` 可改成启动即打开（验收测试用）。
+
+## 8. 下一步
 1. **包成真侧边栏**：新建 VSTO 工程，`CustomTaskPane` 里放 WebView2，指向 `http://127.0.0.1:8765`；
    COM 仍在 Python 侧（省得重写 82 个工具），VSTO 只做宿主与进程守护。
 2. **加撤销**：每次写操作前 `Presentation.SaveCopyAs` 快照，或记录 shape 级反向操作。

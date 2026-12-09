@@ -2049,7 +2049,10 @@ def run_tool(ctx: Ctx, name: str, args: dict[str, Any]) -> dict[str, Any]:
         result = ctx.ppt.run(lambda: TOOLS[name]["handler"](ctx, **args))
         return result if isinstance(result, dict) else {"ok": True, "result": result}
     except (ToolError, ComError) as exc:
-        return {"ok": False, "error": str(exc)}
+        msg = str(exc)
+        if any(tag in msg for tag in ("0x800706BA", "0x800706BE", "0x80010108", "RPC")):
+            msg += "（PowerPoint 连接已断开：点侧边栏右上角『重连』，或重新打开 PowerPoint）"
+        return {"ok": False, "error": msg}
     except TypeError as exc:
         return {"ok": False, "error": f"参数不对：{exc}"}
     except Exception as exc:  # noqa: BLE001
