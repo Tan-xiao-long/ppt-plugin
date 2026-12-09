@@ -235,8 +235,43 @@ class Agent:
                        "updated": 0, "turns": self.turns, "summary": self.summary,
                        "preview": last[:120], "messages": self.messages})
 
+    def _sanitize(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """保证 tool_calls 与 tool 响应严格配对。
+
+        OpenAI 兼容接口的硬约束：每条 role=tool 必须是某条 assistant.tool_calls
+        的响应。压缩上下文、生成器被取消、会话从磁盘恢复，都可能把这一对切断，
+        接口就会报 400: "Messages with role 'tool' must be a response to a
+        preceding message with 'tool_calls'"。这里在发送前统一兜底。
+        """
+        out: list[dict[str, Any]] = []
+        pending: list[str] = []
+
+        def flush() -> None:
+            for tid in list(pending):
+                out.append({"role": "tool", "tool_call_id": tid,
+                            "content": '{"ok": false, "error": "本次调用被中断，没有返回结果"}'})
+            pending.clear()
+
+        for m in messages:
+            role = m.get("role")
+            if role == "tool":
+                tid = m.get("tool_call_id")
+                if tid in pending:      # 有主才留，孤儿丢弃
+                    pending.remove(tid)
+                    out.append(m)
+                continue
+            if pending:                 # 上一条工具调用还没响应就换人了，先补齐
+                flush()
+            if role == "assistant" and m.get("tool_calls"):
+                pending.extend(tc.get("id") for tc in m["tool_calls"] if tc.get("id"))
+            out.append(m)
+        if pending:
+            flush()
+        return out
+
     def _wire(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """把本地图片路径换成 data URL 再发给模型。"""
+        """把本地图片路径换成 data URL，并做协议兜底。"""
+        messages = self._sanitize(messages)
         out = []
         for m in messages:
             c = m.get("content")

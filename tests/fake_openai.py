@@ -6,7 +6,7 @@ import json
 import time
 
 from fastapi import FastAPI, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 app = FastAPI()
 
@@ -21,7 +21,35 @@ def chunk(delta: dict, finish=None) -> str:
 @app.post("/v1/chat/completions")
 async def completions(request: Request):
     body = await request.json()
-    has_tool_result = any(m.get("role") == "tool" for m in body.get("messages", []))
+    messages = body.get("messages", [])
+
+    # 像真接口一样校验 tool_calls / tool 配对，不合法就 400
+    pending = set()
+    for i, m in enumerate(messages):
+        role = m.get("role")
+        if role == "tool":
+            tid = m.get("tool_call_id")
+            if tid not in pending:
+                return JSONResponse(status_code=400, content={"error": {
+                    "message": "Messages with role 'tool' must be a response to a "
+                               "preceding message with 'tool_calls'",
+                    "type": "invalid_request_error", "index": i}})
+            pending.discard(tid)
+        else:
+            if pending:
+                return JSONResponse(status_code=400, content={"error": {
+                    "message": "Messages with role 'tool' must be a response to a "
+                               "preceding message with 'tool_calls'",
+                    "type": "invalid_request_error", "index": i}})
+        if role == "assistant" and m.get("tool_calls"):
+            pending = {tc.get("id") for tc in m["tool_calls"]}
+    if pending:
+        return JSONResponse(status_code=400, content={"error": {
+            "message": "Messages with role 'tool' must be a response to a "
+                       "preceding message with 'tool_calls'",
+            "type": "invalid_request_error", "index": len(messages)}})
+
+    has_tool_result = any(m.get("role") == "tool" for m in messages)
 
     def gen():
         if not has_tool_result:
